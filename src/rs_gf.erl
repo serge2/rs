@@ -27,6 +27,7 @@
 -on_load(module_init/0).
 
 -export([tables/0,
+         mul_fun/0,
          alpha/1,
          log/1,
          mul/2,
@@ -78,16 +79,25 @@ log(X) ->
     {_, Log} = tables(),
     element(1 + X, Log).
 
+%% @doc Return a multiplication closure with the tables already bound.
+%% Calling `rs_gf:mul/2' inside a K x Nsym loop pays a table lookup on
+%% every symbol; a codec that fetches this fun once keeps the field
+%% arithmetic defined in one place and still calls exactly the same
+%% guards and tables.
+-spec mul_fun() -> fun((element(), element()) -> element()).
+mul_fun() ->
+    {Exp, Log} = tables(),
+    fun(A, B) -> mul_tbl(A, B, {Exp, Log}) end.
+
+mul_tbl(0, _, {_, _Log}) -> 0;
+mul_tbl(_A, 0, {_, _Log}) -> 0;
+mul_tbl(A, B, {Exp, Log}) ->
+    %% LA + LB =< 508 < 510, the exp table is doubled exactly for this.
+    element(1 + element(1 + A, Log) + element(1 + B, Log), Exp).
+
 %% @doc Field multiplication (XOR of exponents in log domain).
 -spec mul(element(), element()) -> element().
-mul(0, _) -> 0;
-mul(_, 0) -> 0;
-mul(A, B) ->
-    {Exp, Log} = tables(),
-    LA = element(1 + A, Log),
-    LB = element(1 + B, Log),
-    %% LA + LB =< 508 < 510, the table is doubled exactly for this.
-    element(1 + LA + LB, Exp).
+mul(A, B) -> mul_tbl(A, B, tables()).
 
 %% @doc Field division.  Division by zero is a programming error.
 -spec divide(element(), element()) -> element().

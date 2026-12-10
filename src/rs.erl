@@ -226,8 +226,9 @@ parity_words(Data, Nsym) ->
     %% Copying a tuple of Nsym cells per input symbol is O(K*Nsym)
     %% word copies instead of O(K*Nsym*(K+Nsym)) - measured ~3x faster
     %% on a 223-byte block, and ~20x less garbage.
+    Mul = rs_gf:mul_fun(),
     G = monic_tail(rs_poly:generator_desc(Nsym)),
-    Reg = lists:foldl(fun(D, R) -> lfsr_step(R, G, Nsym, D) end,
+    Reg = lists:foldl(fun(D, R) -> lfsr_step(R, G, Nsym, D, Mul) end,
                       erlang:make_tuple(Nsym, 0),
                       Data),
     [element(I, Reg) || I <- lists:seq(1, Nsym)].
@@ -235,16 +236,16 @@ parity_words(Data, Nsym) ->
 %% The generator is monic; the x^Nsym coefficient is the feedback itself.
 monic_tail([1 | T]) -> list_to_tuple(T).
 
-lfsr_step(R, G, Nsym, D) ->
-    lfsr(R, G, Nsym, 1, element(1, R) bxor D).
+lfsr_step(R, G, Nsym, D, Mul) ->
+    lfsr(R, G, Nsym, 1, element(1, R) bxor D, Mul).
 
-lfsr(R, _G, Nsym, I, _F) when I > Nsym -> R;
-lfsr(R, G, Nsym, I, F) ->
+lfsr(R, _G, Nsym, I, _F, _Mul) when I > Nsym -> R;
+lfsr(R, G, Nsym, I, F, Mul) ->
     New = case I of
-              Nsym -> rs_gf:mul(F, element(Nsym, G));
-              _ -> element(I + 1, R) bxor rs_gf:mul(F, element(I, G))
+              Nsym -> Mul(F, element(Nsym, G));
+              _ -> element(I + 1, R) bxor Mul(F, element(I, G))
           end,
-    lfsr(setelement(I, R, New), G, Nsym, I + 1, F).
+    lfsr(setelement(I, R, New), G, Nsym, I + 1, F, Mul).
 
 %%--------------------------------------------------------------------
 %% decoding
@@ -280,7 +281,15 @@ decode_words(Words, Nsym, Erasures) ->
 
 -spec syndromes([byte()], pos_integer()) -> rs_poly:poly().
 syndromes(Words, Nsym) ->
-    [rs_poly:eval_desc(Words, rs_gf:alpha(J)) || J <- lists:seq(0, Nsym - 1)].
+    Mul = rs_gf:mul_fun(),
+    [horner(Words, rs_gf:alpha(J), 0, Mul) || J <- lists:seq(0, Nsym - 1)].
+
+%% Horner's rule for the descending coefficient order; the multiplication
+%% closure keeps the table lookup out of the inner loop.
+horner([D | T], X, Acc, Mul) ->
+    horner(T, X, Mul(Acc, X) bxor D, Mul);
+horner([], _X, Acc, _Mul) ->
+    Acc.
 
 -spec erasure_locator([non_neg_integer()], pos_integer()) -> rs_poly:poly().
 erasure_locator([], _N) -> [1];

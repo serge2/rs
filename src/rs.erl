@@ -354,13 +354,12 @@ apply_corrections(Words, S, Lam, Errata, Nsym) ->
     N = length(Words),
     Omega = lists:sublist(rs_poly:mul(S, Lam), Nsym),
     DLam = rs_poly:derivative(Lam),
-    Roots = [P || P <- lists:seq(0, N - 1),
-                  rs_poly:eval(Lam, rs_gf:pow(rs_gf:alpha(P), -1)) =:= 0],
+    Roots = find_roots(Lam, N),
     case length(Roots) of
         Errata ->
             {T, Corrections} =
-                lists:foldl(fun(P, {Acc, Cs}) ->
-                                    correct_at(Acc, Cs, P, N, Omega, DLam)
+                lists:foldl(fun({P, X, Xi}, {Acc, Cs}) ->
+                                    correct_at(Acc, Cs, P, X, Xi, N, Omega, DLam)
                             end,
                             {list_to_tuple(Words), []},
                             Roots),
@@ -371,11 +370,37 @@ apply_corrections(Words, S, Lam, Errata, Nsym) ->
             {error, uncorrectable}
     end.
 
+%% Chien search: the locator is evaluated at a^-P for every position,
+%% with a^P and a^-P kept current by one multiplication per step, and
+%% the polynomial evaluated by Horner over the descending coefficient
+%% order.  Returns {Position, a^P, a^-P} for the positions that are roots.
+-spec find_roots(rs_poly:poly(), pos_integer()) ->
+    [{non_neg_integer(), rs_gf:element(), rs_gf:element()}].
+find_roots(Lam, N) ->
+    Mul = rs_gf:mul_fun(),
+    Desc = lists:reverse(rs_poly:trim(Lam)),
+    A = rs_gf:alpha(1),
+    AInv = rs_gf:inv(A),
+    roots(lists:seq(0, N - 1), 1, 1, A, AInv, Desc, Mul, []).
+
+roots([], _X, _Xi, _A, _AInv, _Desc, _Mul, Acc) -> lists:reverse(Acc);
+roots([P | Ps], X, Xi, A, AInv, Desc, Mul, Acc) ->
+    Acc2 = case eval_desc(Desc, Xi, 0, Mul) of
+               0 -> [{P, X, Xi} | Acc];
+               _ -> Acc
+           end,
+    roots(Ps, Mul(X, A), Mul(Xi, AInv), A, AInv, Desc, Mul, Acc2).
+
+%% Horner over a descending coefficient list; the multiplication closure
+%% keeps the table lookup out of the position loop.
+eval_desc([C | T], X, Acc, Mul) ->
+    eval_desc(T, X, Mul(Acc, X) bxor C, Mul);
+eval_desc([], _X, Acc, _Mul) ->
+    Acc.
+
 %% Forney's formula, first consecutive root b = 0:
 %% magnitude = X * Omega(X^-1) / Lambda'(X^-1).
-correct_at(T, Cs, P, N, Omega, DLam) ->
-    X = rs_gf:alpha(P),
-    Xi = rs_gf:pow(X, -1),
+correct_at(T, Cs, P, X, Xi, N, Omega, DLam) ->
     case rs_poly:eval(DLam, Xi) of
         0 ->
             %% Cannot happen for a simple root; defensive, keeps the

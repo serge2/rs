@@ -223,29 +223,26 @@ parity_words(Data, Nsym) ->
     %% data*x^Nsym divided by g(x), taken as a linear feedback shift
     %% register instead of long division over the whole block: only the
     %% Nsym remainder cells are carried, never the K + Nsym symbols.
-    %% Copying a tuple of Nsym cells per input symbol is O(K*Nsym)
-    %% word copies instead of O(K*Nsym*(K+Nsym)) - measured ~3x faster
-    %% on a 223-byte block, and ~20x less garbage.
+    %% The register is a list, and the next state is built from it in a
+    %% single pass: one new cell per register cell.
     Mul = rs_gf:mul_fun(),
     G = monic_tail(rs_poly:generator_desc(Nsym)),
-    Reg = lists:foldl(fun(D, R) -> lfsr_step(R, G, Nsym, D, Mul) end,
-                      erlang:make_tuple(Nsym, 0),
-                      Data),
-    [element(I, Reg) || I <- lists:seq(1, Nsym)].
+    lists:foldl(fun(D, R) -> lfsr_step(R, G, D, Mul) end,
+                lists:duplicate(Nsym, 0),
+                Data).
 
 %% The generator is monic; the x^Nsym coefficient is the feedback itself.
-monic_tail([1 | T]) -> list_to_tuple(T).
+monic_tail([1 | T]) -> T.
 
-lfsr_step(R, G, Nsym, D, Mul) ->
-    lfsr(R, G, Nsym, 1, element(1, R) bxor D, Mul).
+%% new[i] = R[i+1] bxor F*g_i with F = R[1] bxor D; the cell that falls
+%% out of the register contributes zero, which is the last clause.
+lfsr_step([R1 | Rest], Gs, D, Mul) ->
+    lfsr_shift(Rest, Gs, R1 bxor D, Mul).
 
-lfsr(R, _G, Nsym, I, _F, _Mul) when I > Nsym -> R;
-lfsr(R, G, Nsym, I, F, Mul) ->
-    New = case I of
-              Nsym -> Mul(F, element(Nsym, G));
-              _ -> element(I + 1, R) bxor Mul(F, element(I, G))
-          end,
-    lfsr(setelement(I, R, New), G, Nsym, I + 1, F, Mul).
+lfsr_shift([R | Rs], [G | Gs], F, Mul) ->
+    [R bxor Mul(F, G) | lfsr_shift(Rs, Gs, F, Mul)];
+lfsr_shift([], [G], F, Mul) ->
+    [Mul(F, G)].
 
 %%--------------------------------------------------------------------
 %% decoding

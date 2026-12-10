@@ -44,6 +44,7 @@
          decode/3,
          decode_only/2,
          violations/2,
+         is_valid/2,
          max_errors/1,
          max_erasures/1]).
 
@@ -137,6 +138,16 @@ decode_only(Codeword, Nsym) ->
 violations(Codeword, Nsym) when ?NSYM(Nsym) ->
     length([S || S <- syndromes(to_words(Codeword), Nsym), S =/= 0]);
 violations(_Codeword, Nsym) ->
+    erlang:error({badarg, {nsym_out_of_range, Nsym, 1, ?MAX_NSYM}}).
+
+%% @doc Is this a valid codeword?  Stops at the first non-zero syndrome,
+%% so a damaged block costs one evaluation instead of Nsym.  Decoding
+%% answers the same question on the way, and this function repairs
+%% nothing.
+-spec is_valid([byte()] | binary(), nsym()) -> boolean().
+is_valid(Codeword, Nsym) when ?NSYM(Nsym) ->
+    syndromes_zero(to_words(Codeword), Nsym);
+is_valid(_Codeword, Nsym) ->
     erlang:error({badarg, {nsym_out_of_range, Nsym, 1, ?MAX_NSYM}}).
 
 %% @doc Errors guaranteed correctable with Nsym symbols.
@@ -274,6 +285,14 @@ decode_words(Words, Nsym, Erasures) ->
                 Errata > Nsym -> {error, {too_many_errata, Errata}};
                 true -> apply_corrections(Words, S, Lam, Errata, Nsym)
             end
+    end.
+
+%% One root at a time, quitting as soon as a syndrome is non-zero.
+syndromes_zero(_Words, 0) -> true;
+syndromes_zero(Words, Nsym) ->
+    case horner(Words, rs_gf:alpha(Nsym - 1), 0, rs_gf:mul_fun()) of
+        0 -> syndromes_zero(Words, Nsym - 1);
+        _ -> false
     end.
 
 -spec syndromes([byte()], pos_integer()) -> rs_poly:poly().

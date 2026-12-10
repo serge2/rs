@@ -14,6 +14,7 @@ rs:decode(Codeword, Nsym)            -> {ok, Data, Corrections} | {error, Reason
 rs:decode(Codeword, Nsym, Erasures)  -> {ok, Data, Corrections} | {error, Reason}
 rs:decode_only(Codeword, Nsym)       -> {ok, Data} | {error, Reason}
 rs:violations(Codeword, Nsym)        -> non_neg_integer()  % non-zero syndromes
+rs:is_valid(Codeword, Nsym)          -> boolean()  % stops at the first one
 rs:max_errors(Nsym)                  -> non_neg_integer()
 rs:max_erasures(Nsym)                -> non_neg_integer()
 ```

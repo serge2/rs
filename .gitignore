@@ -1,0 +1,9 @@
+_build/
+_checkouts/
+.rebar3/
+*.beam
+*.plt
+*.coverdata
+/ebin/
+/ct_run.*/
+/erl_crash.dump

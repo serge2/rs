@@ -1,0 +1,6 @@
+{application, rs,
+ [{description, "Reed-Solomon ECC over GF(256) for binary recovery data"},
+  {vsn, "0.1.0"},
+  {registered, []},
+  {applications, [kernel, stdlib]},
+  {licenses, ["MIT"]}]}.

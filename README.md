@@ -44,14 +44,17 @@ matters, put a CRC (or a MAC) in front of it: that is what turns a rare
 miscorrection into a reported failure.
 
 `Nsym = 1..4` protects against roughly one damaged symbol. Measured on
-random blocks with two errors in a 255-symbol word, a decode that returns
-`{ok, ...}` with wrong data happens in ~99% of the cases at `Nsym = 2`,
-~49% at `Nsym = 4` and ~16% at `Nsym = 6`; at `Nsym >= 16` the sample of
-5000 found none. For a noisy radio channel start at `Nsym = 8` or more.
+random blocks carrying one error more than the budget can repair (that is
+`t + 1` errors with `t = Nsym div 2`, in a 255-symbol word), a decode that
+returns `{ok, ...}` with wrong data happens in ~99% of the cases at
+`Nsym = 2`, ~49% at `Nsym = 4` and ~16% at `Nsym = 6`; at `Nsym >= 16` the
+sample of 5000 found none. For a noisy radio channel start at `Nsym = 8`
+or more.
 
 Programmer errors — wrong input type, `Nsym` out of range, a symbol that is
-not a byte, duplicate or out-of-range erasures — raise `badarg` with the
-reason in the tuple. Data errors are returned as `{error, Reason}`. The
+not a byte, a list that does not end in `[]`, duplicate or out-of-range
+erasures — raise `badarg` with the reason in the tuple. Data errors are
+returned as `{error, Reason}`. The
 result type follows the input type: pass a list, get a list; pass a binary,
 get a binary. `violations/2` and `is_valid/2` apply the same block limits as
 the codec, so neither of them calls a block the decoder would reject a

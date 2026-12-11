@@ -320,11 +320,7 @@ decode_rejects_beyond_budget(_Config) ->
                                             Positions = pick(rand, N, Nsym),
                                             Damaged = inject(Codeword, Positions, rand),
                                             case rs:decode(Damaged, Nsym) of
-                                                {error, Reason} ->
-                                                    true = lists:member(Reason,
-                                                         [uncorrectable] ++
-                                                         [{too_many_errata, E}
-                                                          || E <- lists:seq(1, Nsym)]);
+                                                {error, uncorrectable} -> true;
                                                 {ok, Recovered, Corrections} ->
                                                     %% A success this far past the
                                                     %% budget is possible only if it
@@ -359,11 +355,7 @@ decode_rejects_mixed_beyond_budget(_Config) ->
                                                               [0 || _ <- EraPos]),
                                             Damaged2 = inject(Damaged, ErrPos, rand),
                                             case rs:decode(Damaged2, Nsym, EraPos) of
-                                                {error, Reason} ->
-                                                    true = lists:member(Reason,
-                                                         [uncorrectable] ++
-                                                         [{too_many_errata, E}
-                                                          || E <- lists:seq(1, Nsym)]);
+                                                {error, uncorrectable} -> true;
                                                 {ok, Recovered, Corrections} ->
                                                     Repaired = rebuild(Damaged2,
                                                                        Corrections),
@@ -441,10 +433,6 @@ decode_only_strips_corrections(_Config) ->
                   end,
                   ?ENC_VECTORS).
 
-%%--------------------------------------------------------------------
-%% contract
-%%--------------------------------------------------------------------
-
 bad_arguments_raise(_Config) ->
     Data = [1, 2, 3, 4, 5],
     Expect = fun(F) ->
@@ -457,6 +445,9 @@ bad_arguments_raise(_Config) ->
     Expect(fun () -> rs:encode([1, 2, 256], 4) end),
     Expect(fun () -> rs:encode([1, -1], 4) end),
     Expect(fun () -> rs:encode([1, abc], 4) end),
+    %% is_list/1 says yes to these, the codec must not
+    Expect(fun () -> rs:encode([1, 2 | 3], 4) end),
+    Expect(fun () -> rs:encode([1, 2, 3 | <<>>], 4) end),
     Expect(fun () -> rs:encode(lists:seq(1, 255), 2) end),   %% 257 symbols
     Expect(fun () -> rs:encode([], 4) end),
     %% the largest legal block: exactly 255 symbols, and no more
@@ -481,7 +472,9 @@ bad_arguments_raise(_Config) ->
                   erasures_must_be_a_list),
     expect_reason(fun () -> rs:is_valid(foo, 4) end,
                   codeword_must_be_list_or_binary),
-    expect_reason(fun () -> rs:parity([], 4) end, empty_payload).
+    expect_reason(fun () -> rs:parity([], 4) end, empty_payload),
+    expect_reason(fun () -> rs:decode([1, 2, 3, 4 | 5], 2) end, improper_list),
+    expect_reason(fun () -> rs:is_valid([1, 2, 3, 4 | 5], 2) end, improper_list).
 
 expect_reason(F, Reason) ->
     true = try F() of _ -> false catch error:{badarg, Reason} -> true end.
@@ -497,6 +490,8 @@ erasure_list_validation(_Config) ->
     Expect(fun () -> rs:decode(Cw, 4, [N]) end),             %% out of range
     Expect(fun () -> rs:decode(Cw, 4, [-1]) end),
     Expect(fun () -> rs:decode(Cw, 4, [abc]) end),
+    Expect(fun () -> rs:decode(Cw, 4, [0 | 2]) end),         %% improper list
+    expect_reason(fun () -> rs:decode(Cw, 4, [0 | 2]) end, improper_list),
     Expect(fun () -> rs:decode(Cw, 4, lists:seq(0, 4)) end), %% more than Nsym
     {ok, Data, []} = rs:decode(Cw, 4, [0, 2, 5]),
     {ok, Data, []} = rs:decode(Cw, 4, [3, 1, 0]).            %% order irrelevant

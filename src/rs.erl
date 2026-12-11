@@ -63,8 +63,7 @@
 %% {CodewordIndex, ReceivedByte, CorrectedByte}, sorted by index.
 -type correction() :: {non_neg_integer(), byte(), byte()}.
 %% Data-level failures only; programmer errors raise badarg.
--type reason() :: uncorrectable
-                | {too_many_errata, pos_integer()}.
+-type reason() :: uncorrectable.
 
 %%--------------------------------------------------------------------
 %% api
@@ -174,16 +173,27 @@ max_erasures(Nsym) ->
 %%--------------------------------------------------------------------
 
 %% Byte list in, byte list out: the single internal representation.
+%% is_list/1 accepts a list ending in a non-list, so the walk below is
+%% what makes a tail like [1, 2 | 3] a badarg instead of a crash deeper
+%% in the codec.  Checking the shape and the byte range in the same
+%% walk keeps the rule free: it costs less than the lists:all/2 it
+%% replaces.
 to_words(L) when is_list(L) ->
-    case lists:all(fun is_byte/1, L) of
-        true -> ok;
-        false -> erlang:error({badarg, non_byte_symbol})
-    end,
-    L;
+    case check_words(L) of
+        ok -> L;
+        improper -> erlang:error({badarg, improper_list});
+        bad -> erlang:error({badarg, non_byte_symbol})
+    end;
 to_words(B) when is_binary(B) ->
     binary_to_list(B);
 to_words(_X) ->
     erlang:error({badarg, codeword_must_be_list_or_binary}).
+
+check_words([D | T]) when is_integer(D), D >= 0, D =< 255 -> check_words(T);
+check_words([]) -> ok;
+check_words([_ | _]) -> bad;
+check_words(_) -> improper.
+
 
 %% Words of a block that stands as a whole: same shape rules as the
 %% codec applies, so an integrity check never accepts a block the
@@ -192,9 +202,6 @@ as_words(Codeword, Nsym) ->
     Words = to_words(Codeword),
     check_block(length(Words), length(Words) - Nsym, Nsym),
     Words.
-
-is_byte(X) when is_integer(X), X >= 0, X =< 255 -> true;
-is_byte(_) -> false.
 
 %% Block geometry check: raises badarg, because asking for a block
 %% larger than the field allows is a programming mistake, not data.
@@ -206,9 +213,19 @@ check_block(_N, _K, _Nsym) ->
     ok.
 
 %% Erasure list sanity: also badarg, the caller describes the block.
-check_erasures(Erasures, _N, Nsym) when length(Erasures) > Nsym ->
-    erlang:error({badarg, {too_many_erasures, length(Erasures), Nsym}});
-check_erasures(Erasures, N, _Nsym) ->
+%% The count walk doubles as the proper-list test, so no extra pass.
+check_erasures(Erasures, N, Nsym) ->
+    case count_words(Erasures, 0) of
+        improper -> erlang:error({badarg, improper_list});
+        V when V > Nsym -> erlang:error({badarg, {too_many_erasures, V, Nsym}});
+        _V -> check_erasures(Erasures, N)
+    end.
+
+count_words([_ | T], Acc) -> count_words(T, Acc + 1);
+count_words([], Acc) -> Acc;
+count_words(_, _Acc) -> improper.
+
+check_erasures(Erasures, N) ->
     Bad = [I || I <- Erasures, not (is_integer(I) andalso I >= 0 andalso I < N)],
     Dups = dups(lists:sort(Erasures)),
     case {Bad, Dups} of
@@ -299,11 +316,10 @@ decode_words(Words, Nsym, Erasures) ->
             Sm = lists:sublist(rs_poly:mul(S, Lera) ++ lists:duplicate(Nsym, 0),
                                V + 1, Nsym - V),
             Lam = rs_poly:trim(rs_poly:mul(Lera, berlekamp_massey(Sm))),
-            Errata = rs_poly:degree(Lam),
-            if
-                Errata > Nsym -> {error, {too_many_errata, Errata}};
-                true -> apply_corrections(Words, S, Lam, Errata, Nsym)
-            end
+            %% The locator degree is bounded by the syndrome window it
+            %% was built from: deg(BM(Sm)) =< Nsym - V and deg(Lera) = V,
+            %% so it can never exceed Nsym and there is nothing to guard.
+            apply_corrections(Words, S, Lam, rs_poly:degree(Lam), Nsym)
     end.
 
 %% One root at a time, quitting as soon as a syndrome is non-zero.

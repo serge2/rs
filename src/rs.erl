@@ -376,18 +376,41 @@ apply_corrections(Words, S, Lam, Errata, Nsym) ->
     Roots = find_roots(Lam, N),
     case length(Roots) of
         Errata ->
-            {T, Corrections} =
-                lists:foldl(fun({P, X, Xi}, {Acc, Cs}) ->
-                                    correct_at(Acc, Cs, P, X, Xi, N, Omega, DLam)
+            {T, Corrections, Mags} =
+                lists:foldl(fun({P, X, Xi}, {AccT, AccC, AccM}) ->
+                                    correct_at(AccT, AccC, AccM, P, X, Xi, N, Omega, DLam)
                             end,
-                            {list_to_tuple(Words), []},
+                            {list_to_tuple(Words), [], []},
                             Roots),
-            {ok, tuple_to_list(T), Corrections};
+            %% A locator of the right degree with all roots inside the
+            %% block is not proof of being the right one: past the
+            %% correction budget the decoder can land on a polynomial
+            %% that explains none of the actual errors.  The repaired
+            %% block decides, and checking it costs one multiplication
+            %% per correction per syndrome instead of a fresh pass over
+            %% the whole word.
+            case syndromes_cleared(S, Mags, rs_gf:mul_fun()) of
+                true -> {ok, tuple_to_list(T), Corrections};
+                false -> {error, uncorrectable}
+            end;
         _ ->
             %% Fewer roots than the locator degree: the word is further
             %% than t symbols from every codeword.  Refuse, do not guess.
             {error, uncorrectable}
     end.
+
+%% Syndromes of the repaired word, taken from the syndromes of the
+%% received one.  A correction of Mag at locator X shifts syndrome J by
+%% Mag * X^J, so the residue of a wrong locator is cheap to spot.
+syndromes_cleared(S, Mags, Mul) ->
+    lists:all(fun(X) -> X =:= 0 end,
+              lists:foldl(fun({X, Mag}, Acc) -> add_shift(Acc, X, Mag, 1, Mul) end,
+                          S,
+                          Mags)).
+
+add_shift([], _X, _Mag, _Power, _Mul) -> [];
+add_shift([S | T], X, Mag, Power, Mul) ->
+    [S bxor Mul(Mag, Power) | add_shift(T, X, Mag, Mul(Power, X), Mul)].
 
 %% Chien search: the locator is evaluated at a^-P for every position,
 %% with a^P and a^-P kept current by one multiplication per step, and
@@ -419,16 +442,16 @@ eval_desc([], _X, Acc, _Mul) ->
 
 %% Forney's formula, first consecutive root b = 0:
 %% magnitude = X * Omega(X^-1) / Lambda'(X^-1).
-correct_at(T, Cs, P, X, Xi, N, Omega, DLam) ->
+correct_at(T, Cs, Ms, P, X, Xi, N, Omega, DLam) ->
     case rs_poly:eval(DLam, Xi) of
         0 ->
             %% Cannot happen for a simple root; defensive, keeps the
             %% decoder total instead of crashing on a corrupt block.
-            {T, Cs};
+            {T, Cs, Ms};
         Den ->
             Mag = rs_gf:mul(rs_gf:mul(X, rs_poly:eval(Omega, Xi)), rs_gf:inv(Den)),
             I = N - 1 - P,
             Old = element(1 + I, T),
             New = Old bxor Mag,
-            {setelement(1 + I, T, New), [{I, Old, New} | Cs]}
+            {setelement(1 + I, T, New), [{I, Old, New} | Cs], [{X, Mag} | Ms]}
     end.

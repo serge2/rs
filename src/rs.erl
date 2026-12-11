@@ -122,6 +122,9 @@ decode(Codeword, Nsym, Erasures) when is_binary(Codeword), ?NSYM(Nsym),
 decode(Codeword, Nsym, Erasures) when is_list(Codeword), ?NSYM(Nsym),
                                       is_list(Erasures) ->
     decode_list(Codeword, Nsym, Erasures);
+decode(Codeword, Nsym, _Erasures) when (is_list(Codeword) orelse
+                                        is_binary(Codeword)), ?NSYM(Nsym) ->
+    erlang:error({badarg, erasures_must_be_a_list});
 decode(_Codeword, Nsym, _Erasures) when ?NSYM(Nsym) ->
     erlang:error({badarg, codeword_must_be_list_or_binary});
 decode(_Codeword, Nsym, _Erasures) ->
@@ -140,7 +143,7 @@ decode_only(Codeword, Nsym) ->
 %% codeword".  A cheap integrity check that repairs nothing.
 -spec violations([byte()] | binary(), nsym()) -> non_neg_integer().
 violations(Codeword, Nsym) when ?NSYM(Nsym) ->
-    length([S || S <- syndromes(to_words(Codeword), Nsym), S =/= 0]);
+    length([S || S <- syndromes(as_words(Codeword, Nsym), Nsym), S =/= 0]);
 violations(_Codeword, Nsym) ->
     erlang:error({badarg, {nsym_out_of_range, Nsym, 1, ?MAX_NSYM}}).
 
@@ -150,12 +153,12 @@ violations(_Codeword, Nsym) ->
 %% nothing.
 -spec is_valid([byte()] | binary(), nsym()) -> boolean().
 is_valid(Codeword, Nsym) when ?NSYM(Nsym) ->
-    syndromes_zero(to_words(Codeword), Nsym);
+    syndromes_zero(as_words(Codeword, Nsym), Nsym);
 is_valid(_Codeword, Nsym) ->
     erlang:error({badarg, {nsym_out_of_range, Nsym, 1, ?MAX_NSYM}}).
 
 %% @doc Errors guaranteed correctable with Nsym symbols.
--spec max_errors(nsym()) -> pos_integer().
+-spec max_errors(nsym()) -> non_neg_integer().
 max_errors(Nsym) when ?NSYM(Nsym) -> Nsym div 2;
 max_errors(Nsym) ->
     erlang:error({badarg, {nsym_out_of_range, Nsym, 1, ?MAX_NSYM}}).
@@ -178,7 +181,17 @@ to_words(L) when is_list(L) ->
     end,
     L;
 to_words(B) when is_binary(B) ->
-    binary_to_list(B).
+    binary_to_list(B);
+to_words(_X) ->
+    erlang:error({badarg, codeword_must_be_list_or_binary}).
+
+%% Words of a block that stands as a whole: same shape rules as the
+%% codec applies, so an integrity check never accepts a block the
+%% decoder would refuse.
+as_words(Codeword, Nsym) ->
+    Words = to_words(Codeword),
+    check_block(length(Words), length(Words) - Nsym, Nsym),
+    Words.
 
 is_byte(X) when is_integer(X), X >= 0, X =< 255 -> true;
 is_byte(_) -> false.
@@ -214,7 +227,9 @@ encode_list(Data, Nsym) ->
     Words ++ parity_words(Words, Nsym).
 
 parity_list(Data, Nsym) ->
-    parity_words(to_words(Data), Nsym).
+    Words = to_words(Data),
+    check_block(length(Words) + Nsym, length(Words), Nsym),
+    parity_words(Words, Nsym).
 
 decode_list(Codeword, Nsym, Erasures) ->
     Words = to_words(Codeword),

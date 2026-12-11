@@ -53,7 +53,9 @@ Programmer errors — wrong input type, `Nsym` out of range, a symbol that is
 not a byte, duplicate or out-of-range erasures — raise `badarg` with the
 reason in the tuple. Data errors are returned as `{error, Reason}`. The
 result type follows the input type: pass a list, get a list; pass a binary,
-get a binary.
+get a binary. `violations/2` and `is_valid/2` apply the same block limits as
+the codec, so neither of them calls a block the decoder would reject a
+valid codeword.
 
 The library starts no process and has no supervisor. Its only side effect
 is a couple of `persistent_term` entries (GF tables and all 32 generator

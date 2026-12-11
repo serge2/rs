@@ -441,7 +441,6 @@ decode_only_strips_corrections(_Config) ->
                   end,
                   ?ENC_VECTORS).
 
-
 %%--------------------------------------------------------------------
 %% contract
 %%--------------------------------------------------------------------
@@ -467,8 +466,25 @@ bad_arguments_raise(_Config) ->
     Expect(fun () -> rs:decode([1, 2], 2) end),        %% no payload left
     Expect(fun () -> rs:decode(lists:seq(1, 256), 2) end),
     Expect(fun () -> rs:parity(Data, 0) end),
+    Expect(fun () -> rs:parity([], 4) end),                 %% no payload
+    Expect(fun () -> rs:parity(lists:seq(1, 255), 2) end),  %% 257 symbols
     Expect(fun () -> rs:violations(Data, 33) end),
-    Expect(fun () -> rs:is_valid(Data, 33) end).
+    Expect(fun () -> rs:is_valid(Data, 33) end),
+    %% the integrity checks take the same input rules as the codec
+    Expect(fun () -> rs:violations(foo, 4) end),
+    Expect(fun () -> rs:is_valid(foo, 4) end),
+    Expect(fun () -> rs:is_valid([], 4) end),
+    Expect(fun () -> rs:is_valid(lists:seq(1, 256), 4) end),
+    Expect(fun () -> rs:violations(lists:seq(1, 256), 4) end),
+    %% and say which argument they are unhappy with
+    expect_reason(fun () -> rs:decode([0, 0, 0, 0, 0], 4, foo) end,
+                  erasures_must_be_a_list),
+    expect_reason(fun () -> rs:is_valid(foo, 4) end,
+                  codeword_must_be_list_or_binary),
+    expect_reason(fun () -> rs:parity([], 4) end, empty_payload).
+
+expect_reason(F, Reason) ->
+    true = try F() of _ -> false catch error:{badarg, Reason} -> true end.
 
 erasure_list_validation(_Config) ->
     Data = lists:seq(10, 30),

@@ -33,8 +33,21 @@ rs:max_erasures(Nsym)                -> non_neg_integer()
 A codeword is at most 255 symbols and `Nsym` is in `1..32`. The decoder
 corrects `E` errors at unknown positions plus `A` erasures at known
 positions whenever `2*E + A =< Nsym`; within that budget correction is
-guaranteed. Past the budget it returns `{error, uncorrectable}` instead of
-handing back a plausible-looking block.
+guaranteed. Past the budget it returns `{error, uncorrectable}` rather
+than a block it cannot justify: a repair that leaves a non-zero syndrome
+is refused. What it cannot refuse is a decode that lands on a *different*
+codeword — there the syndromes really are zero, and no decoder can tell
+the two apart. So past the budget the payload is simply not trustworthy.
+
+Reed-Solomon is error correction, not an integrity check. If the payload
+matters, put a CRC (or a MAC) in front of it: that is what turns a rare
+miscorrection into a reported failure.
+
+`Nsym = 1..4` protects against roughly one damaged symbol. Measured on
+random blocks with two errors in a 255-symbol word, a decode that returns
+`{ok, ...}` with wrong data happens in ~99% of the cases at `Nsym = 2`,
+~49% at `Nsym = 4` and ~16% at `Nsym = 6`; at `Nsym >= 16` the sample of
+5000 found none. For a noisy radio channel start at `Nsym = 8` or more.
 
 Programmer errors — wrong input type, `Nsym` out of range, a symbol that is
 not a byte, duplicate or out-of-range erasures — raise `badarg` with the
@@ -50,7 +63,7 @@ polynomials), installed once when the modules load.
 
 ```sh
 rebar3 compile                       # warnings_as_errors
-rebar3 ct                            # Common Test suite, 21 cases
+rebar3 ct                            # Common Test suite, 24 cases
 rebar3 xref                          # calls, unused locals, deprecations
 rebar3 dialyzer                      # success typing, PLT under _build
 rebar3 do compile,ct,xref,dialyzer   # everything at once
@@ -68,14 +81,20 @@ environment variable:
 RS_BENCH=1 rebar3 ct -v --suite=test/rs_bench_SUITE
 ```
 
-Reference numbers (240-byte block, `Nsym = 10`, 2000 iterations, OTP 27):
+Reference numbers (`Nsym = 10`, 100 rounds, OTP 27, x86-64; the suite
+prints the full set, including the allocation per call):
 
-| operation              | us/block |
-|------------------------|----------|
-| encode                 | ~398     |
-| decode, clean block    | ~96      |
-| decode, 1 error        | ~144     |
-| violations             | ~90      |
+| operation                     | us/block |
+|-------------------------------|----------|
+| encode, 223-byte payload      | ~37      |
+| decode, clean block, 223 B    | ~32      |
+| decode, 1 error, 223 B        | ~51      |
+| violations, 223 B             | ~29      |
+| is_valid, damaged 223 B       | ~5       |
+
+Chunk geometry matters more than anything else in the table: the same
+8 KB costs ~1390 us to decode as 256 blocks of 32 bytes and ~990 us as
+36 blocks of 223 bytes.
 
 ## License
 

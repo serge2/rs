@@ -19,9 +19,13 @@
 %%% at {@code 32} (the QR range, and plenty for recovery codes).  The
 %%% decoder corrects {@code E} errors at unknown positions plus
 %%% {@code A} erasures at known positions whenever
-%%% {@code 2*E + A =< Nsym}.  Past that budget decoding fails loudly:
-%%% the returned locator must have all its roots inside the block, so a
-%%% wrong-but-plausible payload is never handed back silently.
+%%% {@code 2*E + A =< Nsym}.  Past that budget the decoder reports
+%%% {@code {error, uncorrectable}} rather than a block it cannot
+%%% justify: a repair that leaves a non-zero syndrome is refused.  What
+%%% it cannot refuse is a decode that lands on a different codeword -
+%%% there the syndromes are zero, and no decoder can tell the two apart.
+%%% The code corrects errors, it does not certify the payload: an
+%%% integrity check over the data is what makes a miscorrection visible.
 %%%
 %%% == Failure model ==
 %%% Programmer errors (wrong types, out-of-range Nsym, non-byte symbols,

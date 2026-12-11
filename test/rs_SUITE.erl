@@ -29,8 +29,11 @@
          decode_corrects_nsym_erasures/1,
          decode_mixed_budget/1,
          decode_rejects_beyond_budget/1,
+         decode_rejects_mixed_beyond_budget/1,
+         decode_refuses_invalid_repair/1,
          binary_and_list_agree/1,
          violations_counts_syndromes/1,
+         is_valid_agrees_with_violations/1,
          decode_only_strips_corrections/1,
          bad_arguments_raise/1,
          erasure_list_validation/1,
@@ -48,8 +51,11 @@ groups() ->
      {codec, [parallel], [encode_vectors, encode_is_systematic, decode_vectors,
                           decode_clean_codeword, decode_corrects_t_errors,
                           decode_corrects_nsym_erasures, decode_mixed_budget,
-                          decode_rejects_beyond_budget, binary_and_list_agree,
-                          violations_counts_syndromes, decode_only_strips_corrections]},
+                          decode_rejects_beyond_budget,
+                          decode_rejects_mixed_beyond_budget,
+                          decode_refuses_invalid_repair, binary_and_list_agree,
+                          violations_counts_syndromes, is_valid_agrees_with_violations,
+                          decode_only_strips_corrections]},
      {contract, [parallel], [bad_arguments_raise, erasure_list_validation,
                              budget_functions]}].
 
@@ -336,6 +342,47 @@ decode_rejects_beyond_budget(_Config) ->
                     end,
                     ?ENC_VECTORS).
 
+%% Past the budget the locator can still have the expected degree and all
+%% its roots inside the block while describing none of the real errors.
+%% Such a guess must not be handed back: either the decoder reports
+%% failure, or the block it repaired is a genuine codeword.
+decode_rejects_mixed_beyond_budget(_Config) ->
+    rand:seed(exsplus, {19, 20, 21}),
+    lists:foreach(fun({Nsym, _Data, Codeword}) ->
+                        N = length(Codeword),
+                        lists:foreach(fun(_) ->
+                                            Errors = rand:uniform(Nsym),
+                                            Erasures = rand:uniform(Nsym - Errors + 1),
+                                            All = pick(rand, N, Errors + Erasures),
+                                            {ErrPos, EraPos} = lists:split(Errors, All),
+                                            Damaged = replace(Codeword, EraPos,
+                                                              [0 || _ <- EraPos]),
+                                            Damaged2 = inject(Damaged, ErrPos, rand),
+                                            case rs:decode(Damaged2, Nsym, EraPos) of
+                                                {error, Reason} ->
+                                                    true = lists:member(Reason,
+                                                         [uncorrectable] ++
+                                                         [{too_many_errata, E}
+                                                          || E <- lists:seq(1, Nsym)]);
+                                                {ok, Recovered, Corrections} ->
+                                                    Repaired = rebuild(Damaged2,
+                                                                       Corrections),
+                                                    0 = rs:violations(Repaired, Nsym),
+                                                    true = length(Recovered) =:=
+                                                        length(Damaged2) - Nsym
+                                            end
+                                    end,
+                                    lists:seq(1, ?TRIALS))
+                    end,
+                    ?ENC_VECTORS).
+
+%% A locator with all roots in place but the wrong error pattern: the
+%% repair leaves a non-zero syndrome behind, so it must be refused.
+decode_refuses_invalid_repair(_Config) ->
+    {error, uncorrectable} = rs:decode([242, 251, 37, 21, 97], 3, [1]),
+    {error, uncorrectable} = rs:decode(<<242, 251, 37, 21, 97>>, 3, [1]),
+    ok.
+
 binary_and_list_agree(_Config) ->
     lists:foreach(fun({Nsym, Data, Codeword}) ->
                           Bin = rs:encode(list_to_binary(Data), Nsym),
@@ -343,6 +390,22 @@ binary_and_list_agree(_Config) ->
                           true = list_to_binary(Codeword) =:= Bin,
                           {ok, BinData, []} = rs:decode(Bin, Nsym),
                           true = list_to_binary(Data) =:= BinData
+                  end,
+                  ?ENC_VECTORS).
+
+is_valid_agrees_with_violations(_Config) ->
+    rand:seed(exsplus, {22, 23, 24}),
+    lists:foreach(fun({Nsym, _Data, Codeword}) ->
+                          true = rs:is_valid(Codeword, Nsym),
+                          true = rs:is_valid(list_to_binary(Codeword), Nsym),
+                          %% flipping every bit of one symbol changes it, and a
+                          %% single changed symbol is never another codeword
+                          I = rand:uniform(length(Codeword)) - 1,
+                          Old = lists:nth(1 + I, Codeword),
+                          Bad = replace(Codeword, [I], [Old bxor 16#ff]),
+                          false = rs:is_valid(Bad, Nsym),
+                          false = rs:is_valid(list_to_binary(Bad), Nsym),
+                          true = (rs:violations(Bad, Nsym) > 0)
                   end,
                   ?ENC_VECTORS).
 
@@ -378,6 +441,7 @@ decode_only_strips_corrections(_Config) ->
                   end,
                   ?ENC_VECTORS).
 
+
 %%--------------------------------------------------------------------
 %% contract
 %%--------------------------------------------------------------------
@@ -403,7 +467,8 @@ bad_arguments_raise(_Config) ->
     Expect(fun () -> rs:decode([1, 2], 2) end),        %% no payload left
     Expect(fun () -> rs:decode(lists:seq(1, 256), 2) end),
     Expect(fun () -> rs:parity(Data, 0) end),
-    Expect(fun () -> rs:violations(Data, 33) end).
+    Expect(fun () -> rs:violations(Data, 33) end),
+    Expect(fun () -> rs:is_valid(Data, 33) end).
 
 erasure_list_validation(_Config) ->
     Data = lists:seq(10, 30),

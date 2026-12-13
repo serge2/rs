@@ -1,7 +1,8 @@
 -module(rs_bench_SUITE).
 
-%% Throughput measurement, not a correctness check: it prints timings
-%% and the allocation a codec change leaves behind.
+%% Throughput measurement, not a correctness check: it compares the list
+%% based codec (rs) with the binary native one (rs_bin) and prints both
+%% wall time and the allocation the two leave behind.
 %%
 %% It runs only when asked for, so a plain `rebar3 ct' stays fast:
 %%   RS_BENCH=1 rebar3 ct -v --suite=test/rs_bench_SUITE
@@ -33,21 +34,22 @@ compare(_Config) ->
     lists:foreach(fun(K) -> measure_stream(K, Rounds) end, [32, 128, 223]).
 
 %%--------------------------------------------------------------------
-%% one block
+%% one block, both implementations
 %%--------------------------------------------------------------------
 
 measure_block(K, Rounds) ->
     Data = random_binary(K),
-    CwBin = rs:encode(Data, ?NSYM),
+    CwBin = rs_bin:encode(Data, ?NSYM),
     Damaged = flip(CwBin, 7),
-    %% the codec must round-trip before its numbers mean anything
+    %% both implementations must agree before their numbers mean anything
     {ok, Data, []} = rs:decode(CwBin, ?NSYM),
-    {ok, Data, [{7, _, _}]} = rs:decode(Damaged, ?NSYM),
+    {ok, Data, [{7, _, _}]} = rs_bin:decode(Damaged, ?NSYM),
     ct:pal("~n== block: ~p payload + ~p parity symbols, ~p rounds ==~n",
            [K, ?NSYM, Rounds]),
     report("rs encode (bin)", fun() -> rs:encode(Data, ?NSYM) end, Rounds),
     report("rs encode (list)",
            fun() -> rs:encode(binary_to_list(Data), ?NSYM) end, Rounds),
+    report("rs_bin encode", fun() -> rs_bin:encode(Data, ?NSYM) end, Rounds),
     report("rs violations (bin)",
            fun() -> rs:violations(CwBin, ?NSYM) end, Rounds),
     report("rs violations (list)",
@@ -56,14 +58,20 @@ measure_block(K, Rounds) ->
            fun() -> rs:violations(Damaged, ?NSYM) end, Rounds),
     report("rs is_valid (damaged)",
            fun() -> rs:is_valid(Damaged, ?NSYM) end, Rounds),
+    report("rs_bin violations",
+           fun() -> rs_bin:violations(CwBin, ?NSYM) end, Rounds),
     report("rs decode clean (bin)",
            fun() -> rs:decode(CwBin, ?NSYM) end, Rounds),
     report("rs decode clean (list)",
            fun() -> rs:decode(binary_to_list(CwBin), ?NSYM) end, Rounds),
+    report("rs_bin decode clean",
+           fun() -> rs_bin:decode(CwBin, ?NSYM) end, Rounds),
     report("rs decode 1 error (bin)",
            fun() -> rs:decode(Damaged, ?NSYM) end, Rounds),
     report("rs decode 1 error (list)",
-           fun() -> rs:decode(binary_to_list(Damaged), ?NSYM) end, Rounds).
+           fun() -> rs:decode(binary_to_list(Damaged), ?NSYM) end, Rounds),
+    report("rs_bin decode 1 error",
+           fun() -> rs_bin:decode(Damaged, ?NSYM) end, Rounds).
 
 %%--------------------------------------------------------------------
 %% many blocks of one payload, i.e. what a framing layer would do: here
@@ -75,13 +83,17 @@ measure_stream(K, Rounds) ->
     Blocks = max(1, 8192 div K),
     Data = random_binary(K * Blocks),
     Chunks = [binary:part(Data, I * K, K) || I <- lists:seq(0, Blocks - 1)],
-    Coded = [rs:encode(C, ?NSYM) || C <- Chunks],
+    Coded = [rs_bin:encode(C, ?NSYM) || C <- Chunks],
     ct:pal("~n== stream: ~p blocks x ~p bytes (~p bytes per call), ~p rounds ==~n",
            [Blocks, K, K * Blocks, Rounds]),
     report("rs     encode stream",
            fun() -> [rs:encode(C, ?NSYM) || C <- Chunks] end, Rounds),
+    report("rs_bin encode stream",
+           fun() -> [rs_bin:encode(C, ?NSYM) || C <- Chunks] end, Rounds),
     report("rs     decode stream",
-           fun() -> [rs:decode(C, ?NSYM) || C <- Coded] end, Rounds).
+           fun() -> [rs:decode(C, ?NSYM) || C <- Coded] end, Rounds),
+    report("rs_bin decode stream",
+           fun() -> [rs_bin:decode(C, ?NSYM) || C <- Coded] end, Rounds).
 
 %%--------------------------------------------------------------------
 %% measurement helpers

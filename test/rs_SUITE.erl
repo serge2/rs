@@ -35,6 +35,7 @@
          violations_counts_syndromes/1,
          is_valid_agrees_with_violations/1,
          decode_only_strips_corrections/1,
+         alternative_implementation_agrees/1,
          bad_arguments_raise/1,
          erasure_list_validation/1,
          budget_functions/1]).
@@ -55,7 +56,8 @@ groups() ->
                           decode_rejects_mixed_beyond_budget,
                           decode_refuses_invalid_repair, binary_and_list_agree,
                           violations_counts_syndromes, is_valid_agrees_with_violations,
-                          decode_only_strips_corrections]},
+                          decode_only_strips_corrections,
+                          alternative_implementation_agrees]},
      {contract, [parallel], [bad_arguments_raise, erasure_list_validation,
                              budget_functions]}].
 
@@ -64,6 +66,7 @@ init_per_suite(Config) ->
     {module, rs} = code:ensure_loaded(rs),
     {module, rs_gf} = code:ensure_loaded(rs_gf),
     {module, rs_poly} = code:ensure_loaded(rs_poly),
+    {module, rs_bin} = code:ensure_loaded(rs_bin),
     Config.
 
 end_per_suite(_Config) ->
@@ -432,6 +435,41 @@ decode_only_strips_corrections(_Config) ->
                           end
                   end,
                   ?ENC_VECTORS).
+
+%% rs_bin is a second implementation of the same contract, written to
+%% measure what the list/binary conversions cost.  It is only meaningful
+%% if it is the same codec, so every vector and every damage pattern has
+%% to give the identical answer on both sides.
+alternative_implementation_agrees(_Config) ->
+    rand:seed(exsplus, {22, 23, 24}),
+    lists:foreach(fun({Nsym, Data, Codeword}) ->
+                          Bin = list_to_binary(Data),
+                          BinCw = list_to_binary(Codeword),
+                          BinCw = rs_bin:encode(Bin, Nsym),
+                          true = list_to_binary(rs:parity(Data, Nsym)) =:=
+                                 rs_bin:parity(Bin, Nsym),
+                          lists:foreach(fun(_) ->
+                                                N = length(Codeword),
+                                                E = rand:uniform(Nsym div 2 + 2),
+                                                DmgBin = list_to_binary(
+                                                         inject(Codeword,
+                                                                pick(rand, N, E), rand)),
+                                                case rs:decode(DmgBin, Nsym) of
+                                                    {ok, DA, CA} ->
+                                                        {ok, DB, CB} = rs_bin:decode(DmgBin, Nsym),
+                                                        true = DA =:= DB,
+                                                        true = CA =:= CB;
+                                                    {error, Reason} ->
+                                                        {error, Reason} = rs_bin:decode(DmgBin, Nsym)
+                                                end
+                                            end,
+                                            lists:seq(1, ?TRIALS))
+                  end,
+                  ?ENC_VECTORS).
+
+%%--------------------------------------------------------------------
+%% contract
+%%--------------------------------------------------------------------
 
 bad_arguments_raise(_Config) ->
     Data = [1, 2, 3, 4, 5],
